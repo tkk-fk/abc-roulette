@@ -1,0 +1,1105 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>ABCルーレット</title>
+    <style>
+        :root {
+            --bg-color: #f0f7ff; 
+            --accent-color: #ff4757;
+            --main-blue: #3742fa;
+            --card-color: #ffffff;
+            /* 🔊ボタンとその左右の間隔。カード幅の計算にも使う */
+            --hint-size: clamp(52px, 15vw, 90px);
+            --hint-gap: clamp(10px, 4vw, 20px);
+            /* 文字カードの一辺。左右に🔊ボタンぶんの余白を残した最大値をとる */
+            --card-size: min(
+                380px,
+                calc(100vw - 12px - 2 * (var(--hint-size) + var(--hint-gap))),
+                37dvh
+            );
+        }
+
+        * { box-sizing: border-box; }
+
+        html, body { overscroll-behavior: none; }
+
+        body { 
+            font-family: 'Arial Rounded MT Bold', 'Helvetica Rounded', sans-serif; 
+            text-align: center; 
+            background-color: var(--bg-color); 
+            margin: 0; 
+            display: flex; 
+            align-items: center; 
+            justify-content: center; 
+            height: 100dvh;
+            overflow: hidden;
+            touch-action: manipulation;
+            -webkit-text-size-adjust: 100%;
+            padding: calc(6px + env(safe-area-inset-top)) calc(6px + env(safe-area-inset-right))
+                     calc(6px + env(safe-area-inset-bottom)) calc(6px + env(safe-area-inset-left));
+        }
+
+        .screen {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            width: 100%;
+            max-height: 100%;
+        }
+        .screen.active { display: flex; }
+
+        .app-title {
+            font-size: clamp(19px, 5.2vw, 34px);
+            color: var(--main-blue);
+            margin: 0 0 clamp(8px, 2.4dvh, 26px) 0;
+            letter-spacing: 0.04em;
+        }
+
+        /* ================= 設定画面 ================= */
+        #setup-screen { overflow-y: auto; padding: 4px 0; }
+
+        .setup-group { margin-bottom: clamp(10px, 2.4dvh, 26px); }
+
+        .setup-label {
+            font-size: clamp(13px, 3.4vw, 19px);
+            color: #57606f;
+            font-weight: bold;
+            margin-bottom: clamp(5px, 1.1dvh, 10px);
+        }
+
+        .opt-row {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: clamp(6px, 2.2vw, 14px);
+        }
+
+        .opt-btn {
+            font-size: clamp(13px, 3.6vw, 20px);
+            padding: clamp(7px, 1.1dvh, 12px) clamp(12px, 4vw, 24px);
+            min-height: 44px;
+            border: 3px solid var(--main-blue);
+            border-radius: 30px;
+            background-color: white;
+            color: var(--main-blue);
+            font-family: inherit;
+            font-weight: bold;
+            cursor: pointer;
+            transition: 0.2s;
+        }
+        .opt-btn.active { background-color: var(--main-blue); color: white; }
+        .opt-btn.wide { display: flex; flex-direction: column; gap: 2px; align-items: center; }
+        .opt-desc { font-size: clamp(10px, 2.6vw, 14px); font-weight: normal; opacity: 0.85; }
+
+        #ok-btn {
+            font-size: clamp(20px, 5.6vw, 34px);
+            padding: clamp(12px, 1.9dvh, 20px) clamp(40px, 14vw, 80px);
+            min-height: 44px;
+            margin-top: clamp(4px, 1dvh, 12px);
+            border: none;
+            border-radius: 70px;
+            background-color: #ffa502;
+            color: white;
+            font-family: inherit;
+            font-weight: bold;
+            cursor: pointer;
+            box-shadow: 0 10px 0px rgba(0,0,0,0.1);
+            transition: 0.1s;
+        }
+        #ok-btn:active { transform: translateY(5px); box-shadow: 0 5px 0px rgba(0,0,0,0.1); }
+
+        /* ================= 角のボタン ================= */
+        .corner-btn {
+            position: fixed;
+            top: calc(6px + env(safe-area-inset-top));
+            width: 44px;
+            height: 44px;
+            font-size: 22px;
+            line-height: 1;
+            border-radius: 50%;
+            border: 3px solid var(--main-blue);
+            background-color: white;
+            font-family: inherit;
+            cursor: pointer;
+            padding: 0;
+            z-index: 10;
+            transition: 0.2s;
+        }
+        #back-btn { left: calc(6px + env(safe-area-inset-left)); }
+        #mute-btn { right: calc(6px + env(safe-area-inset-right)); }
+        #mute-btn.muted { background-color: #dfe4ea; border-color: #a4b0be; }
+
+        /* ================= あそび画面 ================= */
+        .game-container {
+            position: relative;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: var(--hint-gap);
+            margin-bottom: calc(clamp(12px, 2.6dvh, 30px) + var(--card-size) * 0.053);
+        }
+        /* 🔊ボタンと同じ幅を左にも確保し、カードを画面の中央にそろえる
+           （タイトル・案内文・でた もじ がカードの中心線に一致する） */
+        .game-container::before {
+            content: "";
+            width: var(--hint-size);
+            flex-shrink: 0;
+        }
+
+        #display-area { 
+            font-size: calc(var(--card-size) * 0.684); 
+            font-weight: bold; 
+            width: var(--card-size); 
+            height: var(--card-size); 
+            line-height: var(--card-size); 
+            background: var(--card-color); 
+            border-radius: calc(var(--card-size) * 0.21); 
+            box-shadow: 0 calc(var(--card-size) * 0.053) 0px #cbd5e0, 0 calc(var(--card-size) * 0.079) calc(var(--card-size) * 0.13) rgba(0,0,0,0.1); 
+            border: calc(var(--card-size) * 0.047) solid var(--main-blue); 
+            color: #2f3542;
+            cursor: pointer;
+            user-select: none;
+            flex-shrink: 0;
+            transition: all 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        #display-area.waiting { cursor: default; }
+        #display-area:focus-visible { outline: 4px solid #54a0ff; outline-offset: 4px; }
+
+        /* もういちど きくボタン */
+        #hint-btn {
+            font-size: clamp(30px, 8.5vw, 55px);
+            width: var(--hint-size);
+            height: var(--hint-size);
+            border-radius: 50%;
+            border: none;
+            background-color: #54a0ff;
+            color: white;
+            font-family: inherit;
+            cursor: pointer;
+            box-shadow: 0 8px 0px #2e86de;
+            visibility: hidden;
+            flex-shrink: 0;
+            transition: 0.1s;
+        }
+        #hint-btn.shown { visibility: visible; }
+        #hint-btn:active { transform: translateY(4px); box-shadow: 0 4px 0px #2e86de; }
+
+        /* こたえの アルファベットボタン */
+        #choice-row {
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            gap: clamp(6px, 2.5vw, 16px);
+            /* ボタンが出ていないときも同じ高さを確保して、画面が上下に動かないようにする */
+            min-height: calc(clamp(52px, 15vw, 80px) + 7px);
+            visibility: hidden;
+        }
+        #choice-row.shown { visibility: visible; }
+        body.bingo #choice-row { display: none; }
+
+        .choice-btn {
+            font-size: clamp(24px, 7.5vw, 42px);
+            font-weight: bold;
+            width: clamp(56px, 16vw, 88px);
+            height: clamp(52px, 15vw, 80px);
+            border: 4px solid var(--main-blue);
+            border-radius: 20px;
+            background-color: white;
+            color: var(--main-blue);
+            font-family: inherit;
+            cursor: pointer;
+            box-shadow: 0 7px 0px #cbd5e0;
+            transition: 0.1s;
+        }
+        .choice-btn:active { transform: translateY(4px); box-shadow: 0 3px 0px #cbd5e0; }
+        .choice-btn.correct { background-color: #2ed573; border-color: #26ae5f; color: white; box-shadow: 0 7px 0px #26ae5f; }
+        .choice-btn.wrong { background-color: var(--accent-color); border-color: #c93a46; color: white; box-shadow: 0 7px 0px #c93a46; }
+        .choice-btn:disabled { cursor: default; }
+
+        #status {
+            margin-top: clamp(8px, 2.2dvh, 25px);
+            font-size: clamp(16px, 4.4vw, 28px);
+            line-height: 1.3;
+            /* 文言が変わっても高さが変わらないよう1行ぶんを固定する */
+            height: calc(clamp(16px, 4.4vw, 28px) * 1.3);
+            color: #57606f;
+            font-weight: bold;
+            overflow: hidden;
+        }
+        #remaining {
+            font-size: clamp(13px, 3.2vw, 20px);
+            line-height: 1.3;
+            height: calc(clamp(13px, 3.2vw, 20px) * 1.3);
+            color: #a4b0be;
+            margin-top: clamp(4px, 0.8dvh, 8px);
+        }
+
+        /* でた もじ */
+        #history-area {
+            margin-top: clamp(8px, 1.6dvh, 18px);
+            width: 100%;
+            max-width: 620px;
+        }
+        #history-label {
+            font-size: clamp(11px, 2.8vw, 16px);
+            color: #a4b0be;
+            font-weight: bold;
+            margin-bottom: clamp(3px, 0.6dvh, 6px);
+        }
+        #history-list {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            align-content: flex-start;
+            gap: clamp(3px, 0.9vw, 6px);
+            /* 文字が増えて段が変わっても画面が動かないよう、最大の段数ぶんを最初から確保する */
+            height: calc(2 * clamp(20px, 5.6vw, 30px) + clamp(3px, 0.9vw, 6px));
+            overflow-y: auto;
+        }
+        #history-list.dense {
+            height: calc(4 * clamp(16px, 4.4vw, 25px) + 3 * clamp(3px, 0.9vw, 6px));
+        }
+        .history-chip {
+            font-size: clamp(12px, 3vw, 18px);
+            font-weight: bold;
+            width: clamp(20px, 5.6vw, 30px);
+            height: clamp(20px, 5.6vw, 30px);
+            line-height: clamp(20px, 5.6vw, 30px);
+            border-radius: 8px;
+            background-color: white;
+            color: var(--main-blue);
+            border: 2px solid var(--main-blue);
+            flex-shrink: 0;
+            user-select: none;
+        }
+        .history-chip.newest { background-color: var(--main-blue); color: white; }
+        .history-chip.missed { color: var(--accent-color); border-color: var(--accent-color); background-color: white; }
+        .history-chip.missed.newest { background-color: var(--accent-color); color: white; }
+        /* 「りょうほう」は52文字ぶん並ぶので一回り小さくする */
+        #history-list.dense .history-chip {
+            font-size: clamp(10px, 2.4vw, 15px);
+            width: clamp(16px, 4.4vw, 25px);
+            height: clamp(16px, 4.4vw, 25px);
+            line-height: clamp(16px, 4.4vw, 25px);
+            border-radius: 6px;
+        }
+        #history-empty { font-size: clamp(12px, 3vw, 17px); color: #ced6e0; }
+
+        /* ================= アルファベット いちらん ================= */
+        #list-area {
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            min-height: 0;
+            width: 100%;
+        }
+        body.list #list-area { display: flex; }
+        body.list .game-container,
+        body.list #choice-row,
+        body.list #status,
+        body.list #remaining,
+        body.list #history-area { display: none; }
+
+        #list-hint {
+            font-size: clamp(13px, 3.4vw, 20px);
+            color: #57606f;
+            font-weight: bold;
+            margin-bottom: clamp(8px, 1.8dvh, 18px);
+        }
+
+        #letter-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(clamp(46px, 12vw, 70px), 1fr));
+            gap: clamp(5px, 1.5vw, 10px);
+            width: 100%;
+            max-width: min(96vw, 620px);
+            min-height: 0;
+            overflow-y: auto;
+            padding: 2px 2px clamp(8px, 1.6dvh, 14px) 2px;
+        }
+
+        .letter-btn {
+            font-size: clamp(22px, 6vw, 34px);
+            font-weight: bold;
+            aspect-ratio: 1 / 1;
+            min-height: 44px;
+            border: 3px solid var(--main-blue);
+            border-radius: 16px;
+            background-color: white;
+            color: var(--main-blue);
+            font-family: inherit;
+            cursor: pointer;
+            box-shadow: 0 5px 0px #cbd5e0;
+            transition: 0.1s;
+        }
+        .letter-btn:active { transform: translateY(3px); box-shadow: 0 2px 0px #cbd5e0; }
+        .letter-btn.speaking {
+            background-color: var(--main-blue);
+            color: white;
+            box-shadow: 0 5px 0px #2731c7;
+        }
+
+        /* ================= けっか の えんしゅつ ================= */
+        #result-overlay {
+            position: fixed;
+            inset: 0;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            background: rgba(240, 247, 255, 0.96);
+            z-index: 20;
+            cursor: pointer;
+            padding: calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right))
+                     calc(10px + env(safe-area-inset-bottom)) calc(10px + env(safe-area-inset-left));
+            animation: overlay-in 0.18s ease-out;
+        }
+        #result-overlay.shown { display: flex; }
+        #result-overlay:focus-visible { outline: 4px solid #54a0ff; outline-offset: -8px; }
+
+        #confetti-layer {
+            position: absolute;
+            inset: 0;
+            overflow: hidden;
+            pointer-events: none;
+        }
+        .confetti {
+            position: absolute;
+            top: -12%;
+            border-radius: 2px;
+            animation-name: confetti-fall;
+            animation-timing-function: linear;
+            animation-fill-mode: forwards;
+        }
+        .confetti.round { border-radius: 50%; }
+
+        /* 結果は不透明のカードに載せて、背後の文字と重ならないようにする */
+        .result-box {
+            position: relative;
+            z-index: 1;
+            max-width: min(92vw, 520px);
+            padding: clamp(14px, 3dvh, 32px) clamp(20px, 6vw, 48px);
+            background: var(--card-color);
+            border: clamp(5px, 1.4vw, 9px) solid var(--main-blue);
+            border-radius: clamp(26px, 8vw, 52px);
+            box-shadow: 0 clamp(8px, 2vw, 14px) 0px #cbd5e0, 0 clamp(14px, 3.5vw, 26px) clamp(20px, 5vw, 40px) rgba(0,0,0,0.12);
+            user-select: none;
+            animation: pop-in 0.32s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        #result-overlay.correct .result-box { border-color: #2ed573; box-shadow: 0 clamp(8px, 2vw, 14px) 0px #26ae5f, 0 clamp(14px, 3.5vw, 26px) clamp(20px, 5vw, 40px) rgba(0,0,0,0.12); }
+        #result-overlay.miss .result-box {
+            border-color: var(--accent-color);
+            box-shadow: 0 clamp(8px, 2vw, 14px) 0px #c93a46, 0 clamp(14px, 3.5vw, 26px) clamp(20px, 5vw, 40px) rgba(0,0,0,0.12);
+            animation: pop-in 0.32s cubic-bezier(0.175, 0.885, 0.32, 1.275), wobble 0.5s 0.3s ease-in-out;
+        }
+
+        #result-letter {
+            font-size: clamp(68px, 21vw, 150px);
+            font-weight: bold;
+            line-height: 1.05;
+        }
+        #result-text {
+            font-size: clamp(24px, 6.4vw, 42px);
+            font-weight: bold;
+            margin-top: clamp(2px, 0.6dvh, 8px);
+            white-space: nowrap;
+        }
+        .result-hint {
+            font-size: clamp(13px, 3.4vw, 20px);
+            color: #57606f;
+            margin-top: clamp(8px, 1.8dvh, 18px);
+        }
+        #result-overlay.correct #result-letter,
+        #result-overlay.correct #result-text { color: #2ed573; }
+        #result-overlay.miss #result-letter,
+        #result-overlay.miss #result-text { color: var(--accent-color); }
+
+        @keyframes overlay-in { from { opacity: 0; } to { opacity: 1; } }
+        @keyframes pop-in {
+            from { transform: scale(0.6); opacity: 0; }
+            to   { transform: scale(1);   opacity: 1; }
+        }
+        @keyframes wobble {
+            0%, 100% { transform: translateX(0); }
+            25%      { transform: translateX(-9px); }
+            50%      { transform: translateX(9px); }
+            75%      { transform: translateX(-5px); }
+        }
+        @keyframes confetti-fall {
+            from { transform: translate(0, 0) rotate(0deg); opacity: 1; }
+            to   { transform: translate(var(--dx, 0px), 118dvh) rotate(var(--rot, 720deg)); opacity: 0.85; }
+        }
+
+        /* 動きが苦手な子・OS設定に配慮して、動きを止める */
+        @media (prefers-reduced-motion: reduce) {
+            #result-overlay, .result-box, #result-overlay.miss .result-box { animation: none; }
+            .confetti { display: none; }
+            #display-area, .choice-btn, .opt-btn, .corner-btn, #hint-btn, #ok-btn { transition: none; }
+        }
+
+        /* 横持ち・画面が低いとき：カードを左、操作を右の2カラムにする */
+        @media (orientation: landscape) and (max-height: 560px) {
+            :root {
+                --hint-size: clamp(48px, 16dvh, 80px);
+                --card-size: min(380px, 40vw, 62dvh);
+            }
+            /* 横持ちは左にカード、右に操作の2カラムなので中央そろえの余白は不要 */
+            .game-container::before { display: none; }
+            #game-screen {
+                display: none;
+                grid-template-columns: auto minmax(0, 1fr);
+                grid-template-areas:
+                    "card title"
+                    "card choice"
+                    "card status"
+                    "card rem"
+                    "card hist";
+                align-content: center;
+                justify-content: center;
+                column-gap: clamp(12px, 3vw, 32px);
+            }
+            #game-screen.active { display: grid; }
+            #game-screen .app-title { grid-area: title; }
+            .game-container { grid-area: card; align-self: center; margin-bottom: calc(var(--card-size) * 0.053); }
+            #choice-row   { grid-area: choice; }
+            #status       { grid-area: status; }
+            #remaining    { grid-area: rem; }
+            #history-area { grid-area: hist; width: auto; }
+
+            /* 横持ちでは幅が広いぶん vw 基準だと文字が肥大化するので dvh 基準にする */
+            #game-screen .app-title { font-size: clamp(18px, 6dvh, 28px); margin-bottom: clamp(4px, 1.4dvh, 12px); }
+            .choice-btn {
+                width: clamp(48px, 17dvh, 84px); height: clamp(44px, 15dvh, 76px);
+                font-size: clamp(20px, 7dvh, 40px); border-radius: 16px;
+            }
+            #history-label { font-size: clamp(11px, 3dvh, 15px); }
+            #choice-row { min-height: calc(clamp(44px, 15dvh, 76px) + 7px); }
+            #status { font-size: clamp(14px, 4.6dvh, 22px); height: calc(clamp(14px, 4.6dvh, 22px) * 1.3); margin-top: clamp(6px, 2dvh, 14px); }
+            #remaining { font-size: clamp(12px, 3.4dvh, 16px); height: calc(clamp(12px, 3.4dvh, 16px) * 1.3); }
+            #history-list {
+                height: calc(2 * clamp(18px, 6dvh, 26px) + clamp(3px, 0.9vw, 6px));
+            }
+            #history-list.dense {
+                height: calc(3 * clamp(15px, 4.8dvh, 21px) + 2 * clamp(3px, 0.9vw, 6px));
+            }
+            .history-chip {
+                width: clamp(18px, 6dvh, 26px); height: clamp(18px, 6dvh, 26px);
+                line-height: clamp(18px, 6dvh, 26px); font-size: clamp(11px, 4dvh, 16px);
+            }
+            #history-list.dense .history-chip {
+                width: clamp(15px, 4.8dvh, 21px); height: clamp(15px, 4.8dvh, 21px);
+                line-height: clamp(15px, 4.8dvh, 21px); font-size: clamp(10px, 3.2dvh, 13px);
+            }
+            #hint-btn { font-size: clamp(26px, 9dvh, 46px); }
+
+            #setup-screen .app-title { font-size: clamp(18px, 6dvh, 28px); }
+            .setup-group { margin-bottom: clamp(6px, 2dvh, 18px); }
+            .setup-label { font-size: clamp(12px, 4dvh, 17px); }
+            .opt-btn { font-size: clamp(12px, 4.2dvh, 18px); padding: clamp(5px, 1.6dvh, 10px) clamp(12px, 3vw, 22px); }
+            #ok-btn { font-size: clamp(18px, 6dvh, 30px); padding: clamp(9px, 2.8dvh, 16px) clamp(32px, 8vw, 70px); }
+
+            #result-letter { font-size: clamp(52px, 26dvh, 120px); }
+            #result-text { font-size: clamp(20px, 9dvh, 38px); }
+
+            /* 一覧モードは横持ちでは1カラムに戻して幅いっぱいに並べる */
+            #game-screen.list-mode { display: none; }
+            #game-screen.list-mode.active { display: flex; flex-direction: column; }
+            #list-hint { font-size: clamp(12px, 4dvh, 17px); margin-bottom: clamp(4px, 1.4dvh, 12px); }
+            #letter-grid {
+                grid-template-columns: repeat(auto-fit, minmax(clamp(44px, 9vw, 66px), 1fr));
+                max-width: min(96vw, 900px);
+            }
+            .letter-btn { font-size: clamp(18px, 4.6vw, 30px); border-radius: 12px; }
+            .result-hint { font-size: clamp(12px, 4.4dvh, 18px); margin-top: clamp(4px, 2dvh, 12px); }
+            .result-box { padding: clamp(8px, 3dvh, 22px) clamp(18px, 4vw, 40px); border-radius: clamp(20px, 6dvh, 40px); }
+        }
+    </style>
+</head>
+<body class="secret">
+
+    <!-- ============ 設定画面 ============ -->
+    <div id="setup-screen" class="screen active">
+        <h1 class="app-title">ABCルーレット</h1>
+
+        <div class="setup-group">
+            <div class="setup-label" id="case-label">もじの しゅるい</div>
+            <div class="opt-row" role="group" aria-labelledby="case-label">
+                <button type="button" class="opt-btn case-btn active" data-case="upper" aria-pressed="true">大文字 A~Z</button>
+                <button type="button" class="opt-btn case-btn" data-case="lower" aria-pressed="false">小文字 a~z</button>
+                <button type="button" class="opt-btn case-btn" data-case="both" aria-pressed="false">りょうほう</button>
+            </div>
+        </div>
+
+        <div class="setup-group">
+            <div class="setup-label" id="mode-label">あそびかた</div>
+            <div class="opt-row" role="group" aria-labelledby="mode-label">
+                <button type="button" class="opt-btn wide mode-btn active" data-mode="secret" aria-pressed="true">
+                    <span>シークレットモード</span>
+                    <span class="opt-desc">おとを きいて えらぶ</span>
+                </button>
+                <button type="button" class="opt-btn wide mode-btn" data-mode="bingo" aria-pressed="false">
+                    <span>ビンゴモード</span>
+                    <span class="opt-desc">もじが でてくる</span>
+                </button>
+                <button type="button" class="opt-btn wide mode-btn" data-mode="list" aria-pressed="false">
+                    <span>いちらんモード</span>
+                    <span class="opt-desc">おして はつおんを きく</span>
+                </button>
+            </div>
+        </div>
+
+        <button type="button" id="ok-btn">OK</button>
+    </div>
+
+    <!-- ============ あそび画面 ============ -->
+    <div id="game-screen" class="screen">
+        <h1 class="app-title" id="game-title">ABCルーレット</h1>
+
+        <div class="game-container">
+            <div id="display-area" role="button" tabindex="0" aria-label="ルーレットを まわす">？</div>
+            <button type="button" id="hint-btn" title="もういちど きく" aria-label="もういちど きく">🔊</button>
+        </div>
+
+        <div id="choice-row" role="group" aria-label="こたえを えらぶ"></div>
+
+        <div id="status">？を タップしてね！</div>
+        <div id="remaining">のこり: 26文字</div>
+
+        <div id="list-area">
+            <div id="list-hint">もじを タップすると おとが でるよ</div>
+            <div id="letter-grid" role="group" aria-label="アルファベット いちらん"></div>
+        </div>
+
+        <div id="history-area">
+            <div id="history-label">でた もじ</div>
+            <div id="history-list" aria-live="polite"><span id="history-empty">まだ ないよ</span></div>
+        </div>
+    </div>
+
+    <button type="button" id="back-btn" class="corner-btn" title="せっていに もどる" aria-label="せっていに もどる" hidden>⚙</button>
+    <button type="button" id="mute-btn" class="corner-btn" title="おとを けす" aria-label="おとを けす" hidden>🔊</button>
+
+    <!-- ============ けっか の えんしゅつ ============ -->
+    <div id="result-overlay" role="button" tabindex="-1" aria-label="タップして つぎへ">
+        <div id="confetti-layer" aria-hidden="true"></div>
+        <div class="result-box">
+            <div id="result-letter" aria-hidden="true"></div>
+            <div id="result-text" aria-live="assertive"></div>
+            <div class="result-hint">タップして つぎへ</div>
+        </div>
+    </div>
+
+    <script>
+        const upperList = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+        const lowerList = "abcdefghijklmnopqrstuvwxyz".split("");
+        const CHOICE_COUNT = 4;   // 320px幅でも1行に収まり、かつ当てずっぽうになりにくい数
+
+        const setupScreen = document.getElementById('setup-screen');
+        const gameScreen  = document.getElementById('game-screen');
+        const okBtn       = document.getElementById('ok-btn');
+        const backBtn     = document.getElementById('back-btn');
+        const muteBtn     = document.getElementById('mute-btn');
+        const caseBtns    = [...document.querySelectorAll('.case-btn')];
+        const modeBtns    = [...document.querySelectorAll('.mode-btn')];
+
+        const displayArea   = document.getElementById('display-area');
+        const hintBtn       = document.getElementById('hint-btn');
+        const choiceRow     = document.getElementById('choice-row');
+        const statusText    = document.getElementById('status');
+        const remainingText = document.getElementById('remaining');
+        const gameTitle     = document.getElementById('game-title');
+        const historyList   = document.getElementById('history-list');
+        const letterGrid    = document.getElementById('letter-grid');
+        const listHint      = document.getElementById('list-hint');
+        const resultOverlay = document.getElementById('result-overlay');
+        const confettiLayer = document.getElementById('confetti-layer');
+        const resultLetter  = document.getElementById('result-letter');
+        const resultText    = document.getElementById('result-text');
+
+        const CONFETTI_COLORS = ['#ffa502', '#2ed573', '#54a0ff', '#3742fa', '#ff4757', '#ffd32a'];
+        const CONFETTI_COUNT = 30;
+
+        let pendingCase = "upper";
+        let pendingMode = "secret";
+        let letterCase  = "upper";
+        let playMode    = "secret";
+
+        let letters = [];
+        let drawnList = [];          // {ch, missed} の配列
+        let selectedLetter = "";
+        let phase = "idle";          // idle → spinning → (secret: choosing) → result → idle
+
+        let interval = null;
+        let beepInterval = null;
+        let speakTimer = null;
+        let audioCtx = null;
+        let muted = false;
+
+        const ttsAvailable = ('speechSynthesis' in window);
+        let cachedVoice = null;
+        let englishVoiceMissing = false;
+
+        function poolFor(c) {
+            if (c === 'upper') return [...upperList];
+            if (c === 'lower') return [...lowerList];
+            return [...upperList, ...lowerList];
+        }
+
+        /* ============ 設定画面 ============ */
+        caseBtns.forEach(btn => {
+            btn.onclick = () => {
+                pendingCase = btn.dataset.case;
+                caseBtns.forEach(b => {
+                    const on = (b === btn);
+                    b.classList.toggle('active', on);
+                    b.setAttribute('aria-pressed', String(on));
+                });
+            };
+        });
+
+        modeBtns.forEach(btn => {
+            btn.onclick = () => {
+                pendingMode = btn.dataset.mode;
+                modeBtns.forEach(b => {
+                    const on = (b === btn);
+                    b.classList.toggle('active', on);
+                    b.setAttribute('aria-pressed', String(on));
+                });
+            };
+        });
+
+        okBtn.onclick = () => {
+            initAudio();
+            letterCase = pendingCase;
+            playMode = pendingMode;
+            document.body.classList.toggle('secret', playMode === 'secret');
+            document.body.classList.toggle('bingo', playMode === 'bingo');
+            document.body.classList.toggle('list', playMode === 'list');
+            gameScreen.classList.toggle('list-mode', playMode === 'list');
+            gameTitle.textContent = (playMode === 'secret') ? "シークレットモード"
+                                  : (playMode === 'bingo')  ? "ビンゴモード"
+                                  : "アルファベットいちらん";
+            historyList.classList.toggle('dense', letterCase === 'both');
+            if (playMode === 'list') buildLetterGrid();
+            startNewRound();
+            showScreen('game');
+        };
+
+        backBtn.onclick = () => {
+            stopSpin();
+            stopSpeaking();
+            hideResult();
+            clearLetterHighlight();
+            showScreen('setup');
+        };
+
+        function showScreen(name) {
+            const toGame = (name === 'game');
+            setupScreen.classList.toggle('active', !toGame);
+            gameScreen.classList.toggle('active', toGame);
+            backBtn.hidden = !toGame;
+            // 一覧モードは押した音そのものが目的なので、ミュートは出さない
+            muteBtn.hidden = !toGame || playMode === 'list';
+        }
+
+        /* ============ ラウンド管理 ============ */
+        function clearLetterHighlight() {
+            if (speakingTimer) { clearTimeout(speakingTimer); speakingTimer = null; }
+            [...letterGrid.children].forEach(b => b.classList.remove('speaking'));
+        }
+
+        function startNewRound() {
+            hideResult();
+            clearLetterHighlight();
+            letters = poolFor(letterCase);
+            drawnList = [];
+            selectedLetter = "";
+            phase = "idle";
+            displayArea.innerText = "？";
+            displayArea.style.color = "#2f3542";
+            displayArea.classList.remove('waiting');
+            hintBtn.classList.remove('shown');
+            clearChoices();
+            statusText.innerText = "？を タップしてね！";
+            renderHistory();
+            updateRemainingCount();
+        }
+
+        function stopSpin() {
+            clearInterval(interval); interval = null;
+            clearInterval(beepInterval); beepInterval = null;
+        }
+
+        function stopSpeaking() {
+            if (speakTimer) { clearTimeout(speakTimer); speakTimer = null; }
+            if (ttsAvailable) window.speechSynthesis.cancel();
+        }
+
+        /* ============ でた もじ ============ */
+        function renderHistory() {
+            historyList.textContent = "";
+            if (drawnList.length === 0) {
+                const empty = document.createElement('span');
+                empty.id = "history-empty";
+                empty.textContent = "まだ ないよ";
+                historyList.appendChild(empty);
+                return;
+            }
+            drawnList.forEach((item, i) => {
+                const chip = document.createElement('span');
+                chip.className = 'history-chip'
+                    + (item.missed ? ' missed' : '')
+                    + (i === drawnList.length - 1 ? ' newest' : '');
+                chip.textContent = item.ch;
+                historyList.appendChild(chip);
+            });
+        }
+
+        function commitDrawn(missed) {
+            if (!selectedLetter) return;
+            if (drawnList.some(item => item.ch === selectedLetter)) return;
+            drawnList.push({ ch: selectedLetter, missed: !!missed });
+            renderHistory();
+        }
+
+        function updateRemainingCount() {
+            remainingText.innerText = `のこり: ${letters.length}文字`;
+        }
+
+        /* ============ 音 ============ */
+        function initAudio() {
+            if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            if (ttsAvailable) window.speechSynthesis.speak(new SpeechSynthesisUtterance(""));
+        }
+
+        function playShuffleSound() {
+            if (!audioCtx || muted) return;
+            let osc = audioCtx.createOscillator();
+            let gain = audioCtx.createGain();
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(500 + Math.random() * 200, audioCtx.currentTime);
+            gain.gain.setValueAtTime(0.02, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.1);
+            osc.start();
+            osc.stop(audioCtx.currentTime + 0.1);
+        }
+
+        // シークレットモードでは読み上げが問題そのものなので、ミュートは回転音だけに効かせる
+        function speechMuted() {
+            return muted && playMode === 'bingo';
+        }
+
+        muteBtn.onclick = () => {
+            muted = !muted;
+            muteBtn.textContent = muted ? "🔇" : "🔊";
+            muteBtn.classList.toggle('muted', muted);
+            const label = muted ? "おとを だす" : "おとを けす";
+            muteBtn.title = label;
+            muteBtn.setAttribute('aria-label', label);
+            if (speechMuted()) {
+                stopSpeaking();
+                hintBtn.classList.remove('shown');
+            } else if (selectedLetter && phase !== 'spinning' && canSpeak()) {
+                hintBtn.classList.add('shown');
+            }
+        };
+
+        function pickVoice() {
+            if (!ttsAvailable) return null;
+            const voices = window.speechSynthesis.getVoices();
+            if (!voices || voices.length === 0) return null;
+            const enVoices = voices.filter(v => v.lang && v.lang.toLowerCase().startsWith('en'));
+            if (enVoices.length === 0) { englishVoiceMissing = true; return null; }
+            englishVoiceMissing = false;
+            return enVoices.find(v => /Female|Google|Samantha|Zira|Karen|Moira/i.test(v.name)) || enVoices[0];
+        }
+
+        function canSpeak() {
+            if (!cachedVoice) cachedVoice = pickVoice();
+            return ttsAvailable && !englishVoiceMissing && !speechMuted();
+        }
+
+        function speakLetter(text) {
+            if (!text || speechMuted()) return;
+            if (!ttsAvailable) return;
+            window.speechSynthesis.cancel();
+            if (!cachedVoice) cachedVoice = pickVoice();
+            if (englishVoiceMissing) return;
+
+            // 小文字に変換して読み上げることで「Capital」の発声を防ぐ
+            const uttr = new SpeechSynthesisUtterance(text.toLowerCase());
+            uttr.lang = 'en-US';
+            uttr.rate = 0.7;
+            uttr.pitch = 1.2;
+            if (cachedVoice) uttr.voice = cachedVoice;
+            window.speechSynthesis.speak(uttr);
+        }
+
+        /* ============ こたえの選択肢 ============ */
+        function clearChoices() {
+            choiceRow.textContent = "";
+            choiceRow.classList.remove('shown');
+        }
+
+        // 正解1つ＋ダミー。ダミーは正解や他の選択肢と「同じ文字の大小違い」にならないようにする
+        function buildChoices(answer) {
+            const all = poolFor(letterCase);
+            const usedIds = new Set([answer.toLowerCase()]);
+            const opts = [answer];
+            let guard = 0;
+            while (opts.length < CHOICE_COUNT && guard++ < 1000) {
+                const c = all[Math.floor(Math.random() * all.length)];
+                const id = c.toLowerCase();
+                if (usedIds.has(id)) continue;
+                usedIds.add(id);
+                opts.push(c);
+            }
+            for (let i = opts.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [opts[i], opts[j]] = [opts[j], opts[i]];
+            }
+            return opts;
+        }
+
+        function showChoices(answer) {
+            choiceRow.textContent = "";
+            buildChoices(answer).forEach(ch => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'choice-btn';
+                btn.textContent = ch;
+                btn.setAttribute('aria-label', ch);
+                btn.onclick = () => judge(ch, btn);
+                choiceRow.appendChild(btn);
+            });
+            choiceRow.classList.add('shown');
+        }
+
+        function judge(chosen, btn) {
+            if (phase !== 'choosing') return;
+            phase = 'result';
+            stopSpeaking();
+
+            const correct = (chosen === selectedLetter);
+            [...choiceRow.children].forEach(b => {
+                b.disabled = true;
+                if (b.textContent === selectedLetter) b.classList.add('correct');
+            });
+            if (!correct) btn.classList.add('wrong');
+
+            displayArea.innerText = selectedLetter;
+            displayArea.style.color = correct ? "#2ed573" : "#ff4757";
+            displayArea.classList.remove('waiting');
+            displayArea.setAttribute('aria-label', 'タップして つぎへ');
+            hintBtn.classList.remove('shown');
+            commitDrawn(!correct);
+
+            if (correct) {
+                statusText.innerText = (letters.length === 0) ? "せいかい！ ぜんぶ おわったよ！" : "せいかい！ タップして つぎへ";
+            } else {
+                statusText.innerText = `ざんねん ${selectedLetter}でした`;
+            }
+
+            showResult(correct, selectedLetter);
+        }
+
+        /* ============ アルファベット いちらん ============ */
+        let speakingTimer = null;
+
+        function buildLetterGrid() {
+            letterGrid.textContent = "";
+            poolFor(letterCase).forEach(ch => {
+                const btn = document.createElement('button');
+                btn.type = 'button';
+                btn.className = 'letter-btn';
+                btn.textContent = ch;
+                btn.setAttribute('aria-label', ch);
+                btn.onclick = () => {
+                    speakLetter(ch);
+                    highlightLetter(btn);
+                };
+                letterGrid.appendChild(btn);
+            });
+            listHint.textContent = canSpeak()
+                ? "もじを タップすると おとが でるよ"
+                : "この たんまつでは おとが でません";
+        }
+
+        function highlightLetter(btn) {
+            if (speakingTimer) clearTimeout(speakingTimer);
+            [...letterGrid.children].forEach(b => b.classList.remove('speaking'));
+            btn.classList.add('speaking');
+            speakingTimer = setTimeout(() => {
+                speakingTimer = null;
+                btn.classList.remove('speaking');
+            }, 600);
+        }
+
+        /* ============ けっか の えんしゅつ ============ */
+        function reducedMotion() {
+            return !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+        }
+
+        function makeConfetti() {
+            confettiLayer.textContent = "";
+            if (reducedMotion()) return;
+            for (let i = 0; i < CONFETTI_COUNT; i++) {
+                const p = document.createElement('span');
+                p.className = 'confetti' + (Math.random() < 0.4 ? ' round' : '');
+                const w = 7 + Math.random() * 9;
+                p.style.left = (Math.random() * 100) + '%';
+                p.style.width = w + 'px';
+                p.style.height = (w * (0.6 + Math.random() * 0.8)) + 'px';
+                p.style.backgroundColor = CONFETTI_COLORS[i % CONFETTI_COLORS.length];
+                p.style.setProperty('--dx', (Math.random() * 160 - 80).toFixed(0) + 'px');
+                p.style.setProperty('--rot', (360 + Math.random() * 720).toFixed(0) + 'deg');
+                p.style.animationDuration = (1.6 + Math.random() * 1.4).toFixed(2) + 's';
+                p.style.animationDelay = (Math.random() * 0.5).toFixed(2) + 's';
+                confettiLayer.appendChild(p);
+            }
+        }
+
+        function playResultSound(correct) {
+            if (!audioCtx || muted) return;
+            // 正解は上がる3音、不正解はやさしい下がる2音（点滅や強い音は避ける）
+            const notes = correct ? [523.25, 659.25, 783.99] : [392.00, 311.13];
+            notes.forEach((f, i) => {
+                const osc = audioCtx.createOscillator();
+                const gain = audioCtx.createGain();
+                osc.connect(gain); gain.connect(audioCtx.destination);
+                osc.type = 'sine';
+                const t = audioCtx.currentTime + i * (correct ? 0.11 : 0.16);
+                osc.frequency.setValueAtTime(f, t);
+                gain.gain.setValueAtTime(0.0001, t);
+                gain.gain.exponentialRampToValueAtTime(correct ? 0.09 : 0.06, t + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.0001, t + (correct ? 0.28 : 0.36));
+                osc.start(t);
+                osc.stop(t + (correct ? 0.3 : 0.4));
+            });
+        }
+
+        function showResult(correct, letter) {
+            resultOverlay.classList.remove('correct', 'miss');
+            resultOverlay.classList.add(correct ? 'correct' : 'miss');
+            resultLetter.textContent = letter;
+            resultText.textContent = correct ? "せいかい！" : `ざんねん ${letter}でした`;
+            if (correct) makeConfetti(); else confettiLayer.textContent = "";
+            resultOverlay.classList.add('shown');
+            playResultSound(correct);
+            if (resultOverlay.focus) resultOverlay.focus();
+        }
+
+        function hideResult() {
+            resultOverlay.classList.remove('shown');
+            confettiLayer.textContent = "";
+        }
+
+        resultOverlay.onclick = () => {
+            if (!resultOverlay.classList.contains('shown')) return;
+            hideResult();
+            spin();
+        };
+        resultOverlay.onkeydown = (e) => {
+            if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+                if (e.preventDefault) e.preventDefault();
+                resultOverlay.onclick();
+            }
+        };
+
+        /* ============ ルーレット ============ */
+        function spin() {
+            initAudio();
+            stopSpeaking();
+            hideResult();
+            commitDrawn(false);   // 判定せずに次へ進んだ文字も「でた もじ」に残す
+
+            if (letters.length === 0) {
+                letters = poolFor(letterCase);
+                drawnList = [];
+                renderHistory();
+            }
+
+            phase = "spinning";
+            clearChoices();
+            hintBtn.classList.remove('shown');
+            displayArea.style.color = "#2f3542";
+            displayArea.classList.remove('waiting');
+            displayArea.setAttribute('aria-label', 'ルーレットを とめる');
+            statusText.innerText = "まわってるよ！ タップで ストップ";
+
+            const targetPool = poolFor(letterCase);
+            interval = setInterval(() => {
+                displayArea.innerText = targetPool[Math.floor(Math.random() * targetPool.length)];
+            }, 60);
+            beepInterval = setInterval(playShuffleSound, 130);
+        }
+
+        function stopRoulette() {
+            stopSpin();
+            const randomIndex = Math.floor(Math.random() * letters.length);
+            selectedLetter = letters.splice(randomIndex, 1)[0];
+            updateRemainingCount();
+
+            if (playMode === 'bingo') {
+                phase = "result";
+                displayArea.innerText = selectedLetter;
+                displayArea.style.color = "#2ed573";
+                displayArea.setAttribute('aria-label', 'タップして つぎへ');
+                commitDrawn(false);
+                statusText.innerText = (letters.length === 0) ? "ぜんぶ おわったよ！" : "でたよ！ タップして つぎへ";
+                if (canSpeak()) hintBtn.classList.add('shown');
+                speakTimer = setTimeout(() => { speakTimer = null; speakLetter(selectedLetter); }, 300);
+            } else {
+                phase = "choosing";
+                displayArea.innerText = "？";
+                displayArea.style.color = "#ff4757";
+                displayArea.classList.add('waiting');
+                displayArea.setAttribute('aria-label', 'こたえを えらんでね');
+                showChoices(selectedLetter);
+                if (canSpeak()) {
+                    hintBtn.classList.add('shown');
+                    statusText.innerText = "よく きいてね...";
+                    speakTimer = setTimeout(() => {
+                        speakTimer = null;
+                        speakLetter(selectedLetter);
+                        statusText.innerText = "🔊で もういちど きけるよ";
+                    }, 800);
+                } else {
+                    // 音が出せないときは文字を見せて、マッチングの問題として成立させる
+                    displayArea.innerText = selectedLetter;
+                    displayArea.style.color = "#2f3542";
+                    statusText.innerText = "おなじ もじを えらんでね";
+                }
+            }
+        }
+
+        displayArea.onclick = () => {
+            if (playMode === 'list') return;
+            if (phase === 'spinning') stopRoulette();
+            else if (phase === 'idle' || phase === 'result') spin();
+        };
+
+        displayArea.onkeydown = (e) => {
+            if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+                if (e.preventDefault) e.preventDefault();
+                displayArea.onclick();
+            }
+        };
+
+        hintBtn.onclick = (e) => {
+            if (e && e.stopPropagation) e.stopPropagation();
+            speakLetter(selectedLetter);
+        };
+
+        if (ttsAvailable) {
+            window.speechSynthesis.onvoiceschanged = () => { cachedVoice = pickVoice(); };
+            cachedVoice = pickVoice();
+        }
+    </script>
+</body>
+</html>
